@@ -402,9 +402,14 @@ class UltraMemLayerV2(torch.nn.Module):
             scores2_refine = torch.stack(scores2_refine, dim=-1)
         else:
             assert nhead_share_query <= 2, "This optimization has only been implemented for nhead_share_query <= 2.  Otherwise, you need to replace every chunk (chunk.size=nhead_share_query) of nhead_share_query heads with the first head in that chunk to maintain correctness"
-            # Note: Due to different contraction order in the einsum than the original, there is a slight error in scores_refine.  This may be eliminated by casting query and keys to float16 (not bfloat16!) first for the extra required mantissa bits
+            # Match ParallelKeyQueryInnerProduct for the shared first head pair.
+            # CUDA splits the first flattened query into A and B for both key ranks.
+            if qtr == 2 and head_num <= nhead_share_query:
+                router_query = query[:, 0, :, :].unsqueeze(2)
+            else:
+                router_query = query[:, :, 0, :].unsqueeze(2)
             scores_refine = einops.einsum(
-                query.reshape(bs, 2, qtr, self.kdim)[:,:,0,:].unsqueeze(2),
+                router_query,
                 keys, 
                 "bs tensor_rank heads kdim, heads tensor_rank n_keys kdim tucker_rank -> bs heads n_keys tucker_rank tensor_rank"
             )
@@ -415,7 +420,7 @@ class UltraMemLayerV2(torch.nn.Module):
             scores2 = (scores2_refine * self.tucker_core_v).sum(-1)#.detach()
         else:
             scores = einops.einsum(
-                query.view(bs, 2, qtr, self.kdim)[:,:,0,:].unsqueeze(2),
+                router_query,
                 keys, 
                 self.tucker_core_uv,
                 "bs tensor_rank heads kdim, heads tensor_rank n_keys kdim tucker_rank, tucker_rank tensor_rank -> tensor_rank bs heads n_keys"
