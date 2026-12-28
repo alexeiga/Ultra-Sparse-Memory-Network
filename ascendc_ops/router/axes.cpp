@@ -1,35 +1,5 @@
-#include "topk.h"
-// Each 32-bit QK word holds the two BF16 ranks for one key.
-__simd_vf__ inline void score_simd(__ubuf__ U* qk, __ubuf__ U* buf,
-                                   U n, U pitch, U width, float u, float v) {
-    U all=64;
-    vector_bool full=plt_b32(all,POST_UPDATE);
-    vector_f32 neg;
-    vdup(neg,-__builtin_inff(),full,MODE_ZEROING);
-    for (U row=0;row<2;row++) {
-        U active=n;
-        for (U j=0;j<width;j+=64) {
-            vector_bool valid=plt_b32(active,POST_UPDATE);
-            vector_bf16 bf;
-            vector_u32 pair,mask;
-            vector_f32 x,y,sum;
-            vector_s32 index;
-            vlds(pair,qk+row*pitch+(j<pitch?j:0),0,NORM);
-            vshls((vector_u32&)x,pair,16,full,MODE_ZEROING);
-            vdup(mask,0xffff0000u,full,MODE_ZEROING);
-            vand((vector_u32&)y,pair,mask,full,MODE_ZEROING);
-            vmuls(x,x,u,full,MODE_ZEROING);
-            vmuls(y,y,v,full,MODE_ZEROING);
-            vadd(sum,x,y,full,MODE_ZEROING);
-            vcvt(bf,sum,full,ROUND_R,RS_DISABLE,PART_EVEN);
-            vcvt(sum,bf,full,PART_EVEN);
-            vsel(sum,sum,neg,valid);
-            vci(index,int32_t(j),INC_ORDER);
-            vsts(sum,(__ubuf__ float*)(buf+row*width+j),0,NORM_B32,full);
-            vsts(index,(__ubuf__ int32_t*)(buf+(row+2)*width+j),0,NORM_B32,full);
-        }
-    }
-}
+#include "scoring.h"
+
 template<U Threads> __simt_vf__ __launch_bounds__(64)
 void export_axis(__ubuf__ U *qk, __ubuf__ U *sorted, __gm__ W *out,
                  U pitch, U width, U k, U live) {

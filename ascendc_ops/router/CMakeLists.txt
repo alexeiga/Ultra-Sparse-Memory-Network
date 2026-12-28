@@ -7,7 +7,7 @@ set(ASCEND_CANN_PACKAGE_PATH "$ENV{ASCEND_HOME_PATH}" CACHE PATH "Toolkit")
 include("${ASCEND_CANN_PACKAGE_PATH}/compiler/tikcpp/ascendc_kernel_cmake/ascendc.cmake")
 # Keep task types separate. The 9.2.0 generator shares the default across
 # entry points in a translation unit, including their AIC:AIV launch ratios.
-foreach(stage axes pairs)
+foreach(stage axes pairs fused)
   ascendc_library(${stage} SHARED ${stage}.cpp)
   ascendc_compile_options(${stage} PRIVATE "SHELL:-mllvm -cce-aicore-record-overflow=false")
 endforeach()

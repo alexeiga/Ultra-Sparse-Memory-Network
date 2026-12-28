@@ -1,8 +1,8 @@
 # UltraMemV2 inference router
 
-Two standalone Ascend C kernels run on A5 (commercial Ascend 950). The
-[benchmark](performance.md) measures the complete route from normalized X to
-shuffled IDs and two scores per ID. The model forward path is unchanged.
+By default, two standalone Ascend C kernels run on A5 (commercial Ascend 950). The
+[benchmark](performance.md) compares split and fused execution from normalized
+X to shuffled IDs and two scores per ID. The model forward path is unchanged.
 
 ```text
 normalized X [T,768]
@@ -71,6 +71,18 @@ router_ids, router_scores = router(query)
   The four-way training recipe uses a different query projection. This API
   expects the shared-query layout and does not adapt that recipe automatically.
 
+## Optional fused router
+
+After rebuilding, call `router.fused(query)` with the same normalized input
+to get the same pair of outputs. The [experimental MIX kernel](fused.cpp)
+assigns both axes of 16 tokens to one Cube group. Its Vector cores keep the
+shortlists in UB and rerank four tokens at a time. K=16 and K=32 use direct
+SIMD gathers. Other supported K values use the general candidate expansion.
+
+The fused schedule offers less parallelism for small batches. Use
+`router(query)` for the default split schedule or `router.fused(query)` for
+the fused schedule. There is no automatic dispatch between the two paths.
+
 ## Limitations and TODO
 
 Inference only. Model dispatch, checkpoint lifecycle, rank-specific query
@@ -94,7 +106,8 @@ python -m "$m" fixture fixture.pt
 export TASK_QUEUE_ENABLE=0
 mkdir -p a5
 python -m ascendc_ops.tests.test_router --fixture fixture.pt
-for b in npu ascendc; do
+# ascendc selects the default split path. fused selects the single MIX launch.
+for b in npu ascendc fused; do
     python -m "$m" "$b" fixture.pt --check "a5/$b.pt"
     msprof --output="a5/$b" --task-time=on --application="python -m $m $b fixture.pt"
 done

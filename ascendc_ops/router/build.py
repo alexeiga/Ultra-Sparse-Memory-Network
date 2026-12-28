@@ -1,4 +1,4 @@
-"""Build both inference kernels with the active CANN environment."""
+"""Build the split and fused inference kernels with the active CANN environment."""
 import os
 from pathlib import Path
 import subprocess

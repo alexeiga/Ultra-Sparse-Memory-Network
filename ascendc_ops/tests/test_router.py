@@ -13,6 +13,9 @@ def check_winners(op, q, keys, uv, cores, shuffle, *, device_reference=False):
     t, k = len(q), op.k
     packed = op.axes(q)
     ids, scores = op._pairs(packed)
+    fused_ids, fused_scores = op.fused(q)
+    assert torch.equal(fused_ids.cpu(), ids.cpu())
+    assert torch.equal(fused_scores.cpu(), scores.cpu())
     ids, scores, data = ids.cpu(), scores.cpu(), packed.cpu()
     chosen = data >> 32
     selected = data.view(torch.bfloat16).reshape(2, t, k, 4)[..., :2]
@@ -82,6 +85,7 @@ def test_router():
         op = Router(keys.npu(), uv.npu(), cores.npu(), shuffle.npu(), k)
         check_winners(op, q.npu(), keys, uv, cores, shuffle)
         assert op(q[:0].npu())[0].shape == (0, k)
+        assert op.fused(q[:0].npu())[0].shape == (0, k)
     print("PASS K=1..32")
 
 

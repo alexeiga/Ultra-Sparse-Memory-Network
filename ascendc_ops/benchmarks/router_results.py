@@ -34,7 +34,11 @@ def npu_times(root, backend):
         for c, cache in enumerate(("hot", "cold")):
             i = 4*j + 2*c
             items = tasks[markers[i]+1:markers[i+1]]
-            if backend == "ascendc":
+            if backend in ("ascendc", "fused"):
+                assert "MatMul" in items[c][0] and "LayerNorm" in items[c+1][0]
+            if backend == "fused":
+                assert len(items) == (3+c)*15 and "router_fused" in items[-1][0]
+            elif backend == "ascendc":
                 assert len(items) == (4+c)*15
                 assert "router_axes" in items[-2][0] and "router_pairs" in items[-1][0]
             else:
@@ -69,7 +73,7 @@ def main():
     outputs = {}
     hashes = set()
     times = dict(gpu_times(args.gpu))
-    for backend in ("cuda", "ascendc", "npu"):
+    for backend in ("cuda", "ascendc", "fused", "npu"):
         root = args.gpu if backend == "cuda" else args.a5
         digest, outputs[backend] = torch.load(root / f"{backend}.pt", weights_only=True,
                                               map_location="cpu")
@@ -85,17 +89,25 @@ def main():
                 for i, us in enumerate(samples, -5):
                     writer.writerow([*key, i, us])
 
+    for t in SIZES:
+        for split, fused in zip(outputs["ascendc"][t], outputs["fused"][t]):
+            assert torch.equal(split, fused), f"Split and fused outputs differ for {t} tokens"
+
     for cache in ("hot", "cold"):
         print(f"## {cache.title()} cache\n")
-        print("| Tokens | A5 PyTorch | A5 AscendC | L20 PyTorch | A5 PyTorch / AscendC | L20 / AscendC |")
-        print("|---:|---:|---:|---:|---:|---:|")
+        print("| Tokens | A5 PyTorch | A5 split | A5 fused | L20 PyTorch | "
+              "A5 PyTorch / split | A5 PyTorch / fused | L20 / split | L20 / fused |")
+        print("|---:|" + "---:|" * 8)
         for t in SIZES:
-            p, a, g = [statistics.median(times[t, cache, b][5:]) for b in ("npu", "ascendc", "cuda")]
-            print(f"| {t:,} | {p:.2f} | {a:.2f} | {g:.2f} | {p/a:.2f}× | {g/a:.2f}× |")
+            p, s, f, g = [statistics.median(times[t, cache, b][5:])
+                          for b in ("npu", "ascendc", "fused", "cuda")]
+            print(f"| {t:,} | {p:,.2f} | {s:,.2f} | {f:,.2f} | {g:,.2f} | "
+                  f"{p/s:.2f}× | {p/f:.2f}× | {g/s:.2f}× | {g/f:.2f}× |")
         print()
 
     print("## Accuracy\n")
-    print("A5 AscendC compared with each PyTorch backend. Overlap ignores ID order. "
+    print("Split and fused returned identical ordered IDs and BF16 scores at every size. "
+          "Both are compared with each PyTorch backend below. Overlap ignores ID order. "
           "Maximum absolute error covers both BF16 channels for shared IDs only.\n")
     print("| Tokens | A5 overlap | A5 max error | L20 overlap | L20 max error |")
     print("|---:|---:|---:|---:|---:|")

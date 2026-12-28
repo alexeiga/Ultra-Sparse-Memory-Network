@@ -45,7 +45,7 @@ def retrieval(npu):
 
 
 class Workload:
-    def __init__(self, fixture, device, native):
+    def __init__(self, fixture, device, native, *, fused=False):
         self.npu = device == "npu"
         self.weight, self.keys, self.cores, self.uv, self.shuffle = (
             fixture[name].to(device) for name in ("weight", "keys", "cores", "uv", "shuffle"))
@@ -53,6 +53,7 @@ class Workload:
         self.bias = torch.zeros_like(self.scale)
         self.inputs = {t: x.to(device) for t, x in fixture["inputs"].items()}
         self.native = None
+        self.fused = fused
         if native:
             from ascendc_ops.router import Router
             self.native = Router(self.normalized_keys()[0], self.uv, self.cores[:, 0], self.shuffle, 32)
@@ -77,7 +78,8 @@ class Workload:
     def __call__(self, x):
         q = self.query(x)
         if self.native is not None:
-            return self.native(q.squeeze(2))
+            query = q.squeeze(2)
+            return self.native.fused(query) if self.fused else self.native(query)
         if not self.npu:
             # CUDA's inner product splits the last dimension into two full queries.
             q = q.view(len(x), 1, 384)
@@ -92,7 +94,7 @@ class Workload:
 @torch.inference_mode()
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("backend", choices=("fixture", "npu", "cuda", "ascendc"))
+    parser.add_argument("backend", choices=("fixture", "npu", "cuda", "ascendc", "fused"))
     parser.add_argument("fixture", type=Path)
     parser.add_argument("--check", type=Path, help="Save checked outputs instead of timing")
     parser.add_argument("--diag", action="store_true")
@@ -111,7 +113,8 @@ def run():
     digest = hashlib.sha256(args.fixture.read_bytes()).hexdigest()
     print("fixture", digest)
     fixture = torch.load(args.fixture, map_location="cpu", weights_only=True)
-    router = Workload(fixture, device, args.backend == "ascendc")
+    router = Workload(fixture, device, args.backend in ("ascendc", "fused"),
+                      fused=args.backend == "fused")
     scratch = torch.ones(256 * 1024**2, device=device, dtype=BF)
     marker = torch.ones(64, device=device)
     outputs = {}
