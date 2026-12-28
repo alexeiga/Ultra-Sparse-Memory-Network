@@ -1,6 +1,8 @@
 # UltraMemV2 Ascend C forward operators
 
-These optional operators run on one memory shard of A5 (commercial Ascend 950).
+For the standalone two-stage router, see the [router guide](router/README.md) and [full-router results](router/performance.md).
+
+The P and V operators below run on one memory shard of A5 (commercial Ascend 950).
 They are standalone. Importing the package does not compile CUDA extensions,
 patch the model, or change the default PyTorch execution path.
 
